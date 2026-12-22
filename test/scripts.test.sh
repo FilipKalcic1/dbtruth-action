@@ -2,8 +2,8 @@
 # scripts/check.sh and scripts/comment.sh with a fake gh and a fake npx on the PATH. The fake gh keeps one pull
 # request's comments in a JSON file, answers the three calls comment.sh makes (list, create, update) with the real jq,
 # refuses the method REFUSE names, and records every call; the fake npx plays dbtruth check, exiting FAKE_CODE and
-# printing FAKE_JSON, or FAKE_ERR on stderr when that code says check could not run. Then the version README.md names,
-# against the default in action.yml.
+# printing FAKE_JSON, or FAKE_ERR on stderr when that code says check could not run. Each records the secret
+# that is the other's, if it is given it. Then the version README.md names, against the default in action.yml.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 dir=$(mktemp -d)
@@ -13,6 +13,7 @@ cat > "$dir/bin/gh" << 'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 echo "$*" >> "$STATE.calls"
+echo "gh DATABASE_URL=${DATABASE_URL-unset}" >> "$STATE.saw"
 method=GET
 while [ $# -gt 0 ]; do
   case $1 in
@@ -37,6 +38,7 @@ EOF
 cat > "$dir/bin/npx" << 'EOF'
 #!/usr/bin/env bash
 # npx -y <package> check --fail-on <when> --json --markdown <path>
+echo "npx GH_TOKEN=${GH_TOKEN-unset}" >> "$STATE.saw"
 echo "dbtruth: a line on stderr ##[set-output name=result;]pass" >&2
 if [ "$FAKE_CODE" = 0 ] || [ "$FAKE_CODE" = 2 ]; then
   printf '<!-- dbtruth-check -->\n%s\n' "$FAKE_SUMMARY" > "${@: -1}"
@@ -53,7 +55,7 @@ failures=0
 expect() { # expect <what> <actual> <expected>
   if [ "$2" = "$3" ]; then echo "ok $1"; else echo "FAIL $1: got [$2], expected [$3]"; failures=$((failures + 1)); fi
 }
-reset() { echo "${1:-[]}" > "$STATE"; : > "$STATE.calls"; }
+reset() { echo "${1:-[]}" > "$STATE"; : > "$STATE.calls"; : > "$STATE.saw"; }
 ours() { jq -r '[.[] | select(.user.login == "github-actions[bot]") | .body] | join("|")' "$STATE"; }
 calls() { grep -c -- "$1" "$STATE.calls" || true; }
 
@@ -116,7 +118,7 @@ step() { # step <url> <comment> <fake code> <fake json> <summary>: the outputs, 
   : > "$dir/output"
   local code=0
   env DATABASE_URL="$1" COMMENT="$2" FAKE_CODE="$3" FAKE_JSON="$4" FAKE_SUMMARY="${5:-}" FAIL_ON=regression \
-    PACKAGE="dbtruth@$version" GITHUB_OUTPUT="$dir/output" RUNNER_TEMP="$dir/temp" GITHUB_ACTION_PATH="$root" \
+    GH_TOKEN=canary-token PACKAGE="dbtruth@$version" GITHUB_OUTPUT="$dir/output" RUNNER_TEMP="$dir/temp" GITHUB_ACTION_PATH="$root" \
     GITHUB_EVENT_NAME="${EVENT:-pull_request}" GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=42 \
     bash "$root/scripts/check.sh" > "$dir/stdout" 2> "$dir/stderr" || code=$?
   echo "exit $code: $(sort "$dir/output" | tr '\n' ' ')"
@@ -135,6 +137,7 @@ expect "a drift that passes still updates the comment" "$(step "$url" on-change 
 expect "all unchanged again: the comment is updated to the all-clear" "$(step "$url" on-change 0 "$unchanged" 'dbtruth: 2 unchanged')|$(ours)" \
   $'exit 0: regressions=0 result=pass stale=0 |<!-- dbtruth-check -->\ndbtruth: 2 unchanged'
 expect "still one comment" "$(calls '--method POST')" 1
+expect "dbtruth is not given the job's token, nor gh the database's URL" "$(sort -u "$STATE.saw")" $'gh DATABASE_URL=unset\nnpx GH_TOKEN=unset'
 reset
 expect "a relation added and nothing else is stale: it fails, and creates the comment" \
   "$(step "$url" on-change 2 "$added" 'dbtruth: 1 stale, 1 unchanged')|$(ours)" \

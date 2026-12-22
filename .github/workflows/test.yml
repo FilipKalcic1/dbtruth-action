@@ -18,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: shellcheck scripts/*.sh test/*.sh
       - run: bash test/scripts.test.sh
       - name: Every message the scripts print has a row in README.md
@@ -51,11 +53,14 @@ jobs:
       READER: postgres://reader:reader@localhost:54329/fixture
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: FilipKalcic1/dbtruth
           ref: ${{ env.DBTRUTH_REF }}
           path: dbtruth
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 22

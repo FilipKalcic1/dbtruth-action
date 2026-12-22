@@ -41,6 +41,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: FilipKalcic1/dbtruth-action@v1
         with:
           database-url: ${{ secrets.DBTRUTH_DATABASE_URL }}
@@ -176,6 +178,10 @@ The secret lets the job into your database, so:
 - Keep the URL in a secret. GitHub masks a secret in the log, and prints any
   other value a step is given in `with:` or `env:`. dbtruth never prints the
   URL, and the Action writes it nowhere.
+- dbtruth, and the packages npx installs with it, are not given the workflow's
+  token, which can write to your pull requests; nor is gh given the database
+  URL. `persist-credentials: false` in the usage keeps checkout from leaving
+  that token in a file for the steps after it.
 - Run it on `pull_request`, never on `pull_request_target` with a checkout of
   the pull request's code, which hands your secrets to the code of whoever
   opened the pull request.

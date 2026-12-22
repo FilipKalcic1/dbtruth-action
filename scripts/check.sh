@@ -20,7 +20,9 @@ fi
 
 report=$RUNNER_TEMP/dbtruth
 code=0
-npx -y "$PACKAGE" check --fail-on "$FAIL_ON" --json --markdown "$report.md" > "$report.json" 2> "$report.err" || code=$?
+# Neither program is given the secret only the other needs: dbtruth and the packages npx installs with it the workflow's
+# token, or gh, below, the database's URL.
+env -u GH_TOKEN npx -y "$PACKAGE" check --fail-on "$FAIL_ON" --json --markdown "$report.md" > "$report.json" 2> "$report.err" || code=$?
 # What dbtruth printed holds names from the snapshot, and the runner reads a workflow command anywhere in a line. All
 # three go to stdout, so the runner reads them in order.
 token=$(node -p 'crypto.randomUUID()')
@@ -63,6 +65,6 @@ printf 'result=%s\nregressions=%s\nstale=%s\n' "$result" "$regressions" "$stale"
 if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$COMMENT" != never ]; then
   create=false
   if [ "$COMMENT" = always ] || [ "$moved" != 0 ]; then create=true; fi
-  bash "$GITHUB_ACTION_PATH/scripts/comment.sh" "$report.md" "$create"
+  env -u DATABASE_URL bash "$GITHUB_ACTION_PATH/scripts/comment.sh" "$report.md" "$create"
 fi
 exit "$code"
