@@ -2,7 +2,8 @@
 # scripts/check.sh and scripts/comment.sh with a fake gh and a fake npx on the PATH. The fake gh keeps one pull
 # request's comments in a JSON file, answers the three calls comment.sh makes (list, create, update) with the real jq,
 # refuses the method REFUSE names, and records every call; the fake npx plays dbtruth check, exiting FAKE_CODE and
-# printing FAKE_JSON, or FAKE_ERR on stderr when that code says check could not run.
+# printing FAKE_JSON, or FAKE_ERR on stderr when that code says check could not run. Then the version README.md names,
+# against the default in action.yml.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 dir=$(mktemp -d)
@@ -110,11 +111,12 @@ regressed='{"report":1,"claims":[{"class":"regression"},{"class":"stale"},{"clas
 added='{"report":1,"claims":[{"class":"unchanged"}],"relations":[{"name":"added","in":"database"}]}'
 drifted='{"report":1,"claims":[{"class":"drift"},{"class":"unchanged"}],"relations":[]}'
 future='{"report":2,"claims":[],"relations":[]}'
+version=$(sed -n '/^  dbtruth-version:/,/default:/s/^ *default: //p' "$root/action.yml")
 step() { # step <url> <comment> <fake code> <fake json> <summary>: the outputs, one line, on the event EVENT, pull_request unless set
   : > "$dir/output"
   local code=0
   env DATABASE_URL="$1" COMMENT="$2" FAKE_CODE="$3" FAKE_JSON="$4" FAKE_SUMMARY="${5:-}" FAIL_ON=regression \
-    PACKAGE=dbtruth@0.4.1 GITHUB_OUTPUT="$dir/output" RUNNER_TEMP="$dir/temp" GITHUB_ACTION_PATH="$root" \
+    PACKAGE="dbtruth@$version" GITHUB_OUTPUT="$dir/output" RUNNER_TEMP="$dir/temp" GITHUB_ACTION_PATH="$root" \
     GITHUB_EVENT_NAME="${EVENT:-pull_request}" GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=42 \
     bash "$root/scripts/check.sh" > "$dir/stdout" 2> "$dir/stderr" || code=$?
   echo "exit $code: $(sort "$dir/output" | tr '\n' ' ')"
@@ -162,5 +164,11 @@ expect "a comment input it does not know is an error" "$(step "$url" sometimes 0
 expect "a report format it does not know is an error" "$(step "$url" never 0 "$future")" "exit 1: result=error "
 expect "and so is a report it cannot parse" "$(step "$url" never 0 'not json ##[warning]from stdout')" "exit 1: result=error "
 expect "whose text is not printed once commands resume" "$(cat "$dir/stdout" "$dir/stderr" | grep -c 'from stdout' || true)" 0
+
+# ---------- README.md ----------
+
+says() { grep -cF -- "$1" "$root/README.md" || true; }
+expect "README.md names the default dbtruth-version of action.yml, in the table of inputs" "$(says "| \`dbtruth-version\` | \`$version\` |")" 1
+expect "and where it says what v1 runs" "$(says "\`v1\` runs dbtruth $version unless")" 1
 
 [ "$failures" = 0 ]
