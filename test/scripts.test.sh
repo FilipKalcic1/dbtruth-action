@@ -2,7 +2,9 @@
 # scripts/check.sh and scripts/comment.sh with a fake gh and a fake npx on the PATH. The fake gh keeps one pull
 # request's comments in a JSON file, answers the three calls comment.sh makes (list, create, update) with the real jq,
 # refuses the method REFUSE names, and records every call; the fake npx plays dbtruth check, exiting FAKE_CODE and
-# printing FAKE_JSON, or FAKE_ERR on stderr when that code says check could not run.
+# printing FAKE_JSON, or FAKE_ERR on stderr when that code says check could not run; FAKE_CUT ends stderr in the middle
+# of a line. Each records the secret that is the other's, if it is given it. Then the version README.md names, against
+# the default in action.yml.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 dir=$(mktemp -d)
@@ -12,6 +14,7 @@ cat > "$dir/bin/gh" << 'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 echo "$*" >> "$STATE.calls"
+echo "gh DATABASE_URL=${DATABASE_URL-unset}" >> "$STATE.saw"
 method=GET
 while [ $# -gt 0 ]; do
   case $1 in
@@ -36,6 +39,8 @@ EOF
 cat > "$dir/bin/npx" << 'EOF'
 #!/usr/bin/env bash
 # npx -y <package> check --fail-on <when> --json --markdown <path>
+echo "npx GH_TOKEN=${GH_TOKEN-unset}" >> "$STATE.saw"
+echo "$*" >> "$STATE.checks"
 echo "dbtruth: a line on stderr ##[set-output name=result;]pass" >&2
 if [ "$FAKE_CODE" = 0 ] || [ "$FAKE_CODE" = 2 ]; then
   printf '<!-- dbtruth-check -->\n%s\n' "$FAKE_SUMMARY" > "${@: -1}"
@@ -43,6 +48,7 @@ if [ "$FAKE_CODE" = 0 ] || [ "$FAKE_CODE" = 2 ]; then
 else
   echo "${FAKE_ERR:-dbtruth: could not connect to the database: authentication failed; check the user and password in the URL}" >&2
 fi
+printf '%s' "${FAKE_CUT:-}" >&2
 exit "$FAKE_CODE"
 EOF
 chmod +x "$dir/bin/gh" "$dir/bin/npx"
@@ -52,7 +58,7 @@ failures=0
 expect() { # expect <what> <actual> <expected>
   if [ "$2" = "$3" ]; then echo "ok $1"; else echo "FAIL $1: got [$2], expected [$3]"; failures=$((failures + 1)); fi
 }
-reset() { echo "${1:-[]}" > "$STATE"; : > "$STATE.calls"; }
+reset() { echo "${1:-[]}" > "$STATE"; : > "$STATE.calls"; : > "$STATE.checks"; : > "$STATE.saw"; }
 ours() { jq -r '[.[] | select(.user.login == "github-actions[bot]") | .body] | join("|")' "$STATE"; }
 calls() { grep -c -- "$1" "$STATE.calls" || true; }
 
@@ -76,6 +82,10 @@ reset '[{"id": 1, "user": {"login": "someone"}, "body": "<!-- dbtruth-check -->\
 bash "$root/scripts/comment.sh" "$(body 'dbtruth: 1 stale')" true
 expect "a person's comment that starts with the marker is left alone" "$(jq -r '.[0].body' "$STATE")" $'<!-- dbtruth-check -->\nquoted by a person'
 expect "and the action's own is created beside it" "$(ours)" $'<!-- dbtruth-check -->\ndbtruth: 1 stale'
+
+reset '[{"id": 1, "user": {"login": "github-actions[bot]"}, "body": "Coverage: 91%"}]'
+bash "$root/scripts/comment.sh" "$(body 'dbtruth: 1 stale')" true
+expect "so is one that another workflow wrote with the same token" "$(ours)" $'Coverage: 91%|<!-- dbtruth-check -->\ndbtruth: 1 stale'
 
 reset '[{"id": 1, "user": {"login": "github-actions[bot]"}, "body": "<!-- dbtruth-check -->\nfirst"},
   {"id": 2, "user": {"login": "github-actions[bot]"}, "body": "<!-- dbtruth-check -->\nsecond"}]'
@@ -110,11 +120,12 @@ regressed='{"report":1,"claims":[{"class":"regression"},{"class":"stale"},{"clas
 added='{"report":1,"claims":[{"class":"unchanged"}],"relations":[{"name":"added","in":"database"}]}'
 drifted='{"report":1,"claims":[{"class":"drift"},{"class":"unchanged"}],"relations":[]}'
 future='{"report":2,"claims":[],"relations":[]}'
+version=$(sed -n '/^  dbtruth-version:/,/default:/s/^ *default: //p' "$root/action.yml")
 step() { # step <url> <comment> <fake code> <fake json> <summary>: the outputs, one line, on the event EVENT, pull_request unless set
   : > "$dir/output"
   local code=0
-  env DATABASE_URL="$1" COMMENT="$2" FAKE_CODE="$3" FAKE_JSON="$4" FAKE_SUMMARY="${5:-}" FAIL_ON=regression \
-    PACKAGE=dbtruth@0.4.1 GITHUB_OUTPUT="$dir/output" RUNNER_TEMP="$dir/temp" GITHUB_ACTION_PATH="$root" \
+  env DATABASE_URL="$1" COMMENT="$2" FAKE_CODE="$3" FAKE_JSON="$4" FAKE_SUMMARY="${5:-}" FAIL_ON="${FAIL_ON:-regression}" \
+    GH_TOKEN=canary-token PACKAGE="dbtruth@$version" GITHUB_OUTPUT="$dir/output" RUNNER_TEMP="$dir/temp" GITHUB_ACTION_PATH="$root" \
     GITHUB_EVENT_NAME="${EVENT:-pull_request}" GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=42 \
     bash "$root/scripts/check.sh" > "$dir/stdout" 2> "$dir/stderr" || code=$?
   echo "exit $code: $(sort "$dir/output" | tr '\n' ' ')"
@@ -123,9 +134,17 @@ url=postgres://reader:canary-pii-password@db.example/app
 reset
 expect "an unchanged database passes, and no comment is created" "$(step "$url" on-change 0 "$unchanged")|$(ours)" "exit 0: regressions=0 result=pass stale=0 |"
 t=$(sed -n 's/^::stop-commands:://p' "$dir/stdout")
+expect "the version asked for is run, with fail-on as it was given" "$(FAIL_ON=change step "$url" never 0 "$unchanged" > /dev/null; tail -n 1 "$STATE.checks")" \
+  "-y dbtruth@$version check --fail-on change --json --markdown $dir/temp/dbtruth.md"
+step "$url" on-change 0 "$unchanged" > /dev/null
+expect "the token that stops workflow commands is a new one each run" "$([ "$(sed -n 's/^::stop-commands:://p' "$dir/stdout")" != "$t" ] && echo new)" new
+t=$(sed -n 's/^::stop-commands:://p' "$dir/stdout")
 expect "dbtruth's lines are printed with workflow commands stopped, and commands resume after them" \
   "$(sed -n "/^::stop-commands::$t$/,/^::$t::$/p" "$dir/stdout")" \
   "::stop-commands::$t"$'\ndbtruth: a line on stderr ##[set-output name=result;]pass\n'"::$t::"
+FAKE_CUT="dbtruth: stopped in the mid" step "$url" on-change 0 "$unchanged" > /dev/null
+expect "and after a line that was never ended, on a line of their own" "$(tail -n 2 "$dir/stdout" | sed -E 's/^::[0-9a-f-]{36}::$/the token/')" \
+  $'dbtruth: stopped in the mid\nthe token'
 expect "a regression and two stale items fail" "$(step "$url" on-change 2 "$regressed" 'dbtruth: 1 regression')|$(ours)" \
   $'exit 2: regressions=1 result=fail stale=2 |<!-- dbtruth-check -->\ndbtruth: 1 regression'
 expect "a drift that passes still updates the comment" "$(step "$url" on-change 0 "$drifted" 'dbtruth: 1 drift')|$(ours)" \
@@ -133,6 +152,10 @@ expect "a drift that passes still updates the comment" "$(step "$url" on-change 
 expect "all unchanged again: the comment is updated to the all-clear" "$(step "$url" on-change 0 "$unchanged" 'dbtruth: 2 unchanged')|$(ours)" \
   $'exit 0: regressions=0 result=pass stale=0 |<!-- dbtruth-check -->\ndbtruth: 2 unchanged'
 expect "still one comment" "$(calls '--method POST')" 1
+expect "dbtruth is not given the job's token, nor gh the database's URL" "$(sort -u "$STATE.saw")" $'gh DATABASE_URL=unset\nnpx GH_TOKEN=unset'
+reset
+expect "a drift alone creates the comment" "$(step "$url" on-change 0 "$drifted" 'dbtruth: 1 drift')|$(ours)" \
+  $'exit 0: regressions=0 result=pass stale=0 |<!-- dbtruth-check -->\ndbtruth: 1 drift'
 reset
 expect "a relation added and nothing else is stale: it fails, and creates the comment" \
   "$(step "$url" on-change 2 "$added" 'dbtruth: 1 stale, 1 unchanged')|$(ours)" \
@@ -162,5 +185,11 @@ expect "a comment input it does not know is an error" "$(step "$url" sometimes 0
 expect "a report format it does not know is an error" "$(step "$url" never 0 "$future")" "exit 1: result=error "
 expect "and so is a report it cannot parse" "$(step "$url" never 0 'not json ##[warning]from stdout')" "exit 1: result=error "
 expect "whose text is not printed once commands resume" "$(cat "$dir/stdout" "$dir/stderr" | grep -c 'from stdout' || true)" 0
+
+# ---------- README.md ----------
+
+says() { grep -cF -- "$1" "$root/README.md" || true; }
+expect "README.md names the default dbtruth-version of action.yml, in the table of inputs" "$(says "| \`dbtruth-version\` | \`$version\` |")" 1
+expect "and where it says what v1 runs" "$(says "\`v1\` runs dbtruth $version unless")" 1
 
 [ "$failures" = 0 ]

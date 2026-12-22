@@ -11,13 +11,15 @@ permissions:
 
 env:
   # The dbtruth commit the scenarios build, pack and run, and whose fixture they load.
-  DBTRUTH_REF: 5205fa6260345a04bf59026d652ea08bf45da6f9
+  DBTRUTH_REF: 6a693da7bf7f3fdadd7f57b66db842167e9265cd
 
 jobs:
   scripts:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: shellcheck scripts/*.sh test/*.sh
       - run: bash test/scripts.test.sh
       - name: Every message the scripts print has a row in README.md
@@ -51,14 +53,25 @@ jobs:
       READER: postgres://reader:reader@localhost:54329/fixture
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: FilipKalcic1/dbtruth
           ref: ${{ env.DBTRUTH_REF }}
           path: dbtruth
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 22
+      - name: Every link from README.md into dbtruth's docs names a heading that is there
+        run: |
+          grep -oE 'github\.com/FilipKalcic1/dbtruth(/blob/main/[^)#]+)?#[a-z0-9-]+' README.md | sort -u | while IFS='#' read -r page heading; do
+            file=dbtruth/README.md
+            case $page in */blob/main/*) file=dbtruth/${page#*/blob/main/} ;; esac
+            { sed -nE 's/^#+ //p' "$file" | tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9\n-'; sed -nE 's/^<a name="([^"]+)">.*/\1/p' "$file"; } > headings.txt
+            grep -qxF -- "$heading" headings.txt || { echo "no heading $heading in $file"; exit 1; }
+          done
       - name: Pack dbtruth, load its fixture, and write a context/ for it without a model
         id: dbtruth
         working-directory: dbtruth

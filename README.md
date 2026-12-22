@@ -20,8 +20,8 @@ every pull request.
 ![The comment on a pull request that broke a join](docs/comment.png)
 
 It is free on public repositories. On private repositories it is free during
-the beta; once dbtruth's [Team tier](https://github.com/FilipKalcic1/dbtruth#team-tier) opens, a private repository
-will need a license key.
+the beta; once dbtruth's [Team tier](https://github.com/FilipKalcic1/dbtruth/blob/main/docs/check-and-ci.md#team-tier)
+opens, a private repository will need a license key.
 
 ## Usage
 
@@ -41,6 +41,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: FilipKalcic1/dbtruth-action@v1
         with:
           database-url: ${{ secrets.DBTRUTH_DATABASE_URL }}
@@ -60,11 +62,11 @@ runs never race to create two comments.
 | `working-directory` | `.` | The directory that holds `context/`, relative to the root of the checkout; `check` runs there. In a monorepo, the directory `npx dbtruth` ran in. |
 | `fail-on` | `regression` | When the job fails, as `check --fail-on` takes it: `regression` on a regression or a stale item, `change` on any change, `never` not at all. |
 | `comment` | `on-change` | `on-change` creates the comment on the first run that finds an item that is not unchanged, or cannot run; `always` on the first run. Both update it on every run after that. `never` leaves the pull request alone. |
-| `dbtruth-version` | `0.4.1` | The dbtruth to run: a version, or anything else npm takes after `dbtruth@`, such as a range. 0.4.0 is the first with the `--json` and `--markdown` of `check`, which the Action needs. |
+| `dbtruth-version` | `0.7.0` | The dbtruth to run: a version, or anything else npm takes after `dbtruth@`, such as a range. Name the one that writes your `context/`, and raise both together: an older dbtruth cannot always read a newer one's snapshot. 0.4.0 is the first with the `--json` and `--markdown` of `check`, which the Action needs. |
 
 dbtruth's tunables are `DBTRUTH_*` variables
-([Tuning](https://github.com/FilipKalcic1/dbtruth#tuning)). Set them in the
-job's `env:`, and `check` reads them from there:
+([Tuning](https://github.com/FilipKalcic1/dbtruth/blob/main/docs/how-it-works.md#tuning)).
+Set them in the job's `env:`, and `check` reads them from there:
 
 ```yaml
 jobs:
@@ -111,6 +113,10 @@ that starts with the marker, and updates it in place; only when there is none
 does it create one. It always comments with the workflow's own token, so its
 comments are github-actions[bot]'s, and a person's comment that quotes the
 marker is never touched.
+
+Two jobs that check two databases on one pull request share that one comment,
+and the job that ends last replaces what the other wrote. Each still passes or
+fails by its own check. Set `comment: never` on all but one of them.
 
 With `comment: on-change`, the default, the comment is created by the first
 run that finds an item that is not unchanged, or that could not run; notes
@@ -166,12 +172,16 @@ outputs, and comments nowhere.
 The secret lets the job into your database, so:
 
 - Connect as a role that can only read, on a replica or a staging copy, never
-  as an owner role on production. dbtruth opens a read-only session and sends
-  only `SELECT`; a role that cannot write makes that hold on the server's side
-  too.
+  as an owner role on production. dbtruth runs every statement in a read-only
+  transaction, and the first tries to create a table, to see your server refuse
+  it; a role that cannot write makes that hold on the server's side too.
 - Keep the URL in a secret. GitHub masks a secret in the log, and prints any
   other value a step is given in `with:` or `env:`. dbtruth never prints the
   URL, and the Action writes it nowhere.
+- dbtruth, and the packages npx installs with it, are not given the workflow's
+  token, which can write to your pull requests; nor is gh given the database
+  URL. `persist-credentials: false` in the usage keeps checkout from leaving
+  that token in a file for the steps after it.
 - Run it on `pull_request`, never on `pull_request_target` with a checkout of
   the pull request's code, which hands your secrets to the code of whoever
   opened the pull request.
@@ -205,7 +215,7 @@ GitHub's hosted runners have both, and a self-hosted runner needs them
 installed. It is not tested on Windows or macOS runners, or on GitHub
 Enterprise Server.
 
-`v1` runs dbtruth 0.4.1 unless `dbtruth-version` says otherwise. The `v1` tag
+`v1` runs dbtruth 0.7.0 unless `dbtruth-version` says otherwise. The `v1` tag
 moves to each 1.x release of this Action; to fix one, use its commit SHA, as
 the usage does for checkout.
 
@@ -214,7 +224,7 @@ the usage does for checkout.
 The first column holds every message the Action prints, word for word, and
 the line npm prints when it cannot install dbtruth, with `<...>` where a value
 goes. Every other line in the step's log is dbtruth's own, and is in
-[dbtruth's troubleshooting](https://github.com/FilipKalcic1/dbtruth#troubleshooting).
+[dbtruth's troubleshooting](https://github.com/FilipKalcic1/dbtruth/blob/main/docs/setup.md#troubleshooting).
 
 | Message | Cause, and what to do |
 |---|---|
