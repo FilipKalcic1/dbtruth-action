@@ -1,0 +1,41 @@
+# Points the major tag, v1, to a release once it is published on GitHub's Releases page: the one step of a release that
+# page has no button for. A workflow that says @v1 runs whatever the tag points to, so it moves only when the tests have
+# passed on the release's commit. To do it for a release that is out already: Actions, release, Run workflow.
+name: release
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release to move its major tag to, such as v1.1.0"
+        required: true
+
+permissions: {}
+
+concurrency: release
+
+jobs:
+  major-tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to move the tag
+      actions: read # to find the tests' run, and wait for it
+      checks: read # gh run watch prints the run's annotations
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: true # for the push below, in the only step that follows
+      # test/scripts.test.sh runs this script, which it reads from here to the end of the file.
+      - name: Wait for the tests of the release's commit, then move its major tag there
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$TAG is not a version like v1.2.0, so no major tag moves"; exit 1; }
+          run=$(gh run list --workflow test.yml --commit "$(git rev-parse HEAD)" --json databaseId --jq '.[0].databaseId')
+          gh run watch "$run" --exit-status --interval 15
+          git push --force origin "HEAD:refs/tags/${TAG%%.*}"

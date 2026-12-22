@@ -216,8 +216,8 @@ installed. It is not tested on Windows or macOS runners, or on GitHub
 Enterprise Server.
 
 `v1` runs dbtruth 0.7.0 unless `dbtruth-version` says otherwise. The `v1` tag
-moves to each 1.x release of this Action; to fix one, use its commit SHA, as
-the usage does for checkout.
+moves to each 1.x release of this Action once the tests have passed on it; to
+fix one, use its commit SHA, as the usage does for checkout.
 
 ## Troubleshooting
 

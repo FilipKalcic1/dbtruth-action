@@ -3,8 +3,8 @@
 # request's comments in a JSON file, answers the three calls comment.sh makes (list, create, update) with the real jq,
 # refuses the method REFUSE names, and records every call; the fake npx plays dbtruth check, exiting FAKE_CODE and
 # printing FAKE_JSON, or FAKE_ERR on stderr when that code says check could not run; FAKE_CUT ends stderr in the middle
-# of a line. Each records the secret that is the other's, if it is given it. Then the version README.md names, against
-# the default in action.yml.
+# of a line. Each records the secret that is the other's, if it is given it. Then release.yml's step, on a repository made
+# for it, and the version README.md names, against the default in action.yml.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 dir=$(mktemp -d)
@@ -185,6 +185,45 @@ expect "a comment input it does not know is an error" "$(step "$url" sometimes 0
 expect "a report format it does not know is an error" "$(step "$url" never 0 "$future")" "exit 1: result=error "
 expect "and so is a report it cannot parse" "$(step "$url" never 0 'not json ##[warning]from stdout')" "exit 1: result=error "
 expect "whose text is not printed once commands resume" "$(cat "$dir/stdout" "$dir/stderr" | grep -c 'from stdout' || true)" 0
+
+# ---------- .github/workflows/release.yml ----------
+
+# The step that ends the file, run as GitHub runs it in what checkout leaves: a clone of the release's tag, one commit
+# deep. v1 starts as an annotated tag, as it did on GitHub. The fake gh knows the tests' run of that commit only, named for
+# how it ended; like the real one, it fails when it is given no run to watch, and on a failed one if it is asked to.
+sed '1,/^        run: |$/d; s/^          //' "$root/.github/workflows/release.yml" > "$dir/release.sh"
+mkdir "$dir/release"
+cat > "$dir/release/gh" << 'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  "run list --workflow test.yml --commit $(git rev-parse HEAD) "*) echo "$TESTS" ;;
+  "run watch passed "*) ;;
+  "run watch failed "*) [[ "$*" != *--exit-status* ]] ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$dir/release/gh"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+git init -q --bare "$dir/origin.git"
+git clone -q "$dir/origin.git" "$dir/work" 2> /dev/null
+git -C "$dir/work" commit -q --allow-empty -m old
+git -C "$dir/work" tag -a v1 -m "moves to each 1.x release"
+git -C "$dir/work" commit -q --allow-empty -m new
+for tag in v1.1.0 v1.2.0-beta.1 v2.0.0; do git -C "$dir/work" tag "$tag"; done
+git -C "$dir/work" push -q origin HEAD --tags
+release() { # release <tag> <how its tests ended>: the exit code, and the commit each major tag then points to
+  local code=0 checkout
+  checkout=$(mktemp -d "$dir/checkout.XXXX")
+  git -c advice.detachedHead=false clone -q --depth 1 --branch "$1" "file://$dir/origin.git" "$checkout"
+  (cd "$checkout" && TAG=$1 TESTS=$2 PATH="$dir/release:$PATH" bash -e "$dir/release.sh") > "$dir/stdout" 2>&1 || code=$?
+  echo "exit $code: $(for major in v1 v2; do git -C "$dir/origin.git" log -1 --format="$major is %s" "$major" -- 2> /dev/null || true; done | paste -sd ' ')"
+}
+expect "a release whose tests failed leaves v1 where it is" "$(release v1.1.0 failed)" "exit 1: v1 is old"
+expect "so does one whose tests never ran" "$(release v1.1.0 '')" "exit 1: v1 is old"
+expect "so does one that is not a plain version" "$(release v1.2.0-beta.1 passed)" "exit 1: v1 is old"
+expect "and says so" "$(grep -c '^::error::v1.2.0-beta.1 is not a version' "$dir/stdout")" 1
+expect "a release whose tests passed takes v1 to its commit" "$(release v1.1.0 passed)" "exit 0: v1 is new"
+expect "the first release of a new major version makes its tag" "$(release v2.0.0 passed)" "exit 0: v1 is new v2 is new"
 
 # ---------- README.md ----------
 
