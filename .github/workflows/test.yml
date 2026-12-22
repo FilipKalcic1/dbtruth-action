@@ -11,7 +11,7 @@ permissions:
 
 env:
   # The dbtruth commit the scenarios build, pack and run, and whose fixture they load.
-  DBTRUTH_REF: 6a693da7bf7f3fdadd7f57b66db842167e9265cd
+  DBTRUTH_REF: b804badc4d860d614587e013d0d7b18d777ff896
 
 jobs:
   scripts:
