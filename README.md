@@ -20,8 +20,8 @@ every pull request.
 ![The comment on a pull request that broke a join](docs/comment.png)
 
 It is free on public repositories. On private repositories it is free during
-the beta; once dbtruth's [Team tier](https://github.com/FilipKalcic1/dbtruth#team-tier) opens, a private repository
-will need a license key.
+the beta; once dbtruth's [Team tier](https://github.com/FilipKalcic1/dbtruth/blob/main/docs/check-and-ci.md#team-tier)
+opens, a private repository will need a license key.
 
 ## Usage
 
@@ -63,8 +63,8 @@ runs never race to create two comments.
 | `dbtruth-version` | `0.7.0` | The dbtruth to run: a version, or anything else npm takes after `dbtruth@`, such as a range. Name the one that writes your `context/`, and raise both together: an older dbtruth cannot always read a newer one's snapshot. 0.4.0 is the first with the `--json` and `--markdown` of `check`, which the Action needs. |
 
 dbtruth's tunables are `DBTRUTH_*` variables
-([Tuning](https://github.com/FilipKalcic1/dbtruth#tuning)). Set them in the
-job's `env:`, and `check` reads them from there:
+([Tuning](https://github.com/FilipKalcic1/dbtruth/blob/main/docs/how-it-works.md#tuning)).
+Set them in the job's `env:`, and `check` reads them from there:
 
 ```yaml
 jobs:
@@ -111,6 +111,10 @@ that starts with the marker, and updates it in place; only when there is none
 does it create one. It always comments with the workflow's own token, so its
 comments are github-actions[bot]'s, and a person's comment that quotes the
 marker is never touched.
+
+Two jobs that check two databases on one pull request share that one comment,
+and the job that ends last replaces what the other wrote. Each still passes or
+fails by its own check. Set `comment: never` on all but one of them.
 
 With `comment: on-change`, the default, the comment is created by the first
 run that finds an item that is not unchanged, or that could not run; notes
@@ -166,9 +170,9 @@ outputs, and comments nowhere.
 The secret lets the job into your database, so:
 
 - Connect as a role that can only read, on a replica or a staging copy, never
-  as an owner role on production. dbtruth opens a read-only session and sends
-  only `SELECT`; a role that cannot write makes that hold on the server's side
-  too.
+  as an owner role on production. dbtruth runs every statement in a read-only
+  transaction, and the first tries to create a table, to see your server refuse
+  it; a role that cannot write makes that hold on the server's side too.
 - Keep the URL in a secret. GitHub masks a secret in the log, and prints any
   other value a step is given in `with:` or `env:`. dbtruth never prints the
   URL, and the Action writes it nowhere.
@@ -214,7 +218,7 @@ the usage does for checkout.
 The first column holds every message the Action prints, word for word, and
 the line npm prints when it cannot install dbtruth, with `<...>` where a value
 goes. Every other line in the step's log is dbtruth's own, and is in
-[dbtruth's troubleshooting](https://github.com/FilipKalcic1/dbtruth#troubleshooting).
+[dbtruth's troubleshooting](https://github.com/FilipKalcic1/dbtruth/blob/main/docs/setup.md#troubleshooting).
 
 | Message | Cause, and what to do |
 |---|---|

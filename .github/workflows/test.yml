@@ -59,6 +59,14 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 22
+      - name: Every link from README.md into dbtruth's docs names a heading that is there
+        run: |
+          grep -oE 'github\.com/FilipKalcic1/dbtruth(/blob/main/[^)#]+)?#[a-z0-9-]+' README.md | sort -u | while IFS='#' read -r page heading; do
+            file=dbtruth/README.md
+            case $page in */blob/main/*) file=dbtruth/${page#*/blob/main/} ;; esac
+            { sed -nE 's/^#+ //p' "$file" | tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9\n-'; sed -nE 's/^<a name="([^"]+)">.*/\1/p' "$file"; } > headings.txt
+            grep -qxF -- "$heading" headings.txt || { echo "no heading $heading in $file"; exit 1; }
+          done
       - name: Pack dbtruth, load its fixture, and write a context/ for it without a model
         id: dbtruth
         working-directory: dbtruth
