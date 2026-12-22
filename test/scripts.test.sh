@@ -2,8 +2,9 @@
 # scripts/check.sh and scripts/comment.sh with a fake gh and a fake npx on the PATH. The fake gh keeps one pull
 # request's comments in a JSON file, answers the three calls comment.sh makes (list, create, update) with the real jq,
 # refuses the method REFUSE names, and records every call; the fake npx plays dbtruth check, exiting FAKE_CODE and
-# printing FAKE_JSON, or FAKE_ERR on stderr when that code says check could not run. Each records the secret
-# that is the other's, if it is given it. Then the version README.md names, against the default in action.yml.
+# printing FAKE_JSON, or FAKE_ERR on stderr when that code says check could not run; FAKE_CUT ends stderr in the middle
+# of a line. Each records the secret that is the other's, if it is given it. Then the version README.md names, against
+# the default in action.yml.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 dir=$(mktemp -d)
@@ -46,6 +47,7 @@ if [ "$FAKE_CODE" = 0 ] || [ "$FAKE_CODE" = 2 ]; then
 else
   echo "${FAKE_ERR:-dbtruth: could not connect to the database: authentication failed; check the user and password in the URL}" >&2
 fi
+printf '%s' "${FAKE_CUT:-}" >&2
 exit "$FAKE_CODE"
 EOF
 chmod +x "$dir/bin/gh" "$dir/bin/npx"
@@ -130,6 +132,9 @@ t=$(sed -n 's/^::stop-commands:://p' "$dir/stdout")
 expect "dbtruth's lines are printed with workflow commands stopped, and commands resume after them" \
   "$(sed -n "/^::stop-commands::$t$/,/^::$t::$/p" "$dir/stdout")" \
   "::stop-commands::$t"$'\ndbtruth: a line on stderr ##[set-output name=result;]pass\n'"::$t::"
+FAKE_CUT="dbtruth: stopped in the mid" step "$url" on-change 0 "$unchanged" > /dev/null
+expect "and after a line that was never ended, on a line of their own" "$(tail -n 2 "$dir/stdout" | sed -E 's/^::[0-9a-f-]{36}::$/the token/')" \
+  $'dbtruth: stopped in the mid\nthe token'
 expect "a regression and two stale items fail" "$(step "$url" on-change 2 "$regressed" 'dbtruth: 1 regression')|$(ours)" \
   $'exit 2: regressions=1 result=fail stale=2 |<!-- dbtruth-check -->\ndbtruth: 1 regression'
 expect "a drift that passes still updates the comment" "$(step "$url" on-change 0 "$drifted" 'dbtruth: 1 drift')|$(ours)" \

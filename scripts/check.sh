@@ -24,10 +24,12 @@ code=0
 # token, or gh, below, the database's URL.
 env -u GH_TOKEN npx -y "$PACKAGE" check --fail-on "$FAIL_ON" --json --markdown "$report.md" > "$report.json" 2> "$report.err" || code=$?
 # What dbtruth printed holds names from the snapshot, and the runner reads a workflow command anywhere in a line. All
-# three go to stdout, so the runner reads them in order.
+# three go to stdout, so the runner reads them in order. It reads the token only where a line starts, so a last line that
+# was never ended, as when the program was stopped, is ended here.
 token=$(node -p 'crypto.randomUUID()')
 echo "::stop-commands::$token"
 cat "$report.err"
+[ -z "$(tail -c 1 "$report.err")" ] || echo
 echo "::$token::"
 
 result=error regressions='' stale='' moved=1
